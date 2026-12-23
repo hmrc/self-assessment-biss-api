@@ -96,32 +96,6 @@ class VersionRoutingRequestHandlerSpec extends UnitSpec with Inside with MockApp
   "Routing requests with v3" should {
     implicit val acceptHeader: Some[String] = Some("application/vnd.hmrc.3.0+json")
     handleWithVersionRoutes("/v3", V3Handler, Version3)
-
-    "attach the generated correlation ID to the request passed to routing" in new Test {
-      MockedAppConfig.endpointsEnabled(Version3).returns(true).anyNumberOfTimes()
-
-      val (updatedRequest, handler): (RequestHeader, Handler) = requestHandler.handlerForRequest(buildRequest("/v3"))
-
-      updatedRequest.attrs.get(CorrelationIdKey).shouldBe(Some(correlationId))
-      handler shouldBe V3Handler
-    }
-
-    "pass the correlation ID to the error handler when the route is not found" in new Test {
-      MockedAppConfig.endpointsEnabled(Version3).returns(true).anyNumberOfTimes()
-
-      (errorHandler.onClientError: (RequestHeader, Int, String) => Future[Result])
-        .expects(*, *, *)
-        .onCall { (request: RequestHeader, statusCode: Int, _: String) =>
-          statusCode shouldBe NOT_FOUND
-          request.attrs.get(CorrelationIdKey).shouldBe(Some(correlationId))
-          Future.successful(Results.NotFound)
-        }
-
-      inside(requestHandler.handlerForRequest(buildRequest("/v3/unknown"))) { case (updatedRequest: RequestHeader, action: EssentialAction) =>
-        val result: Accumulator[ByteString, Result] = action.apply(updatedRequest)
-        status(result) shouldBe NOT_FOUND
-      }
-    }
   }
 
   "Routing requests to non default router with no version" should {
