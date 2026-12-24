@@ -40,6 +40,7 @@ class RetrieveBissControllerISpec extends IntegrationBaseSpec with RetrieveBissF
 
         response.json shouldBe responseJsonFull
         response.status shouldBe OK
+        response.header("X-CorrelationId").exists(_.nonEmpty) shouldBe true
         response.header(CONTENT_TYPE) shouldBe Some(MimeTypes.JSON)
       }
 
@@ -68,6 +69,7 @@ class RetrieveBissControllerISpec extends IntegrationBaseSpec with RetrieveBissF
 
             response.json shouldBe responseJsonMin
             response.status shouldBe OK
+            response.header("X-CorrelationId").exists(_.nonEmpty) shouldBe true
             response.header(CONTENT_TYPE) shouldBe Some(MimeTypes.JSON)
           }
         }
@@ -97,6 +99,7 @@ class RetrieveBissControllerISpec extends IntegrationBaseSpec with RetrieveBissF
 
           response.json shouldBe Json.toJson(expectedBody)
           response.status shouldBe expectedStatus
+          response.header("X-CorrelationId").exists(_.nonEmpty) shouldBe true
           response.header(CONTENT_TYPE) shouldBe Some(MimeTypes.JSON)
         }
       }
@@ -148,6 +151,7 @@ class RetrieveBissControllerISpec extends IntegrationBaseSpec with RetrieveBissF
 
           response.json shouldBe Json.toJson(expectedBody)
           response.status shouldBe expectedStatus
+          response.header("X-CorrelationId").exists(_.nonEmpty) shouldBe true
           response.header(CONTENT_TYPE) shouldBe Some(MimeTypes.JSON)
         }
       }

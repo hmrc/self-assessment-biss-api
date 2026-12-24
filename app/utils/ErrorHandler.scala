@@ -16,6 +16,8 @@
 
 package utils
 
+import api.controllers.RequestContext.CorrelationIdKey
+import api.controllers.ResultHeaders.withStandardApiHeaders
 import api.models.errors.*
 import play.api.*
 import play.api.http.Status.*
@@ -32,29 +34,34 @@ import javax.inject.*
 import scala.concurrent.*
 
 @Singleton
-class ErrorHandler @Inject() (config: Configuration, auditConnector: AuditConnector, httpAuditEvent: HttpAuditEvent)(implicit ec: ExecutionContext)
+class ErrorHandler @Inject() (config: Configuration, auditConnector: AuditConnector, httpAuditEvent: HttpAuditEvent, idGenerator: IdGenerator)(
+    implicit ec: ExecutionContext)
     extends JsonErrorHandler(auditConnector, httpAuditEvent, config)
     with Logging {
 
   import httpAuditEvent.dataEvent
 
+  private def correlationIdFrom(request: RequestHeader): String =
+    request.attrs.get(CorrelationIdKey).getOrElse(idGenerator.generateCorrelationId())
+
   override def onClientError(request: RequestHeader, statusCode: Int, message: String): Future[Result] = {
 
     implicit val headerCarrier: HeaderCarrier = HeaderCarrierConverter.fromRequestAndSession(request, request.session)
+    val correlationId: String                 = correlationIdFrom(request)
 
     logger.warn(
       s"[ErrorHandler][onClientError] error in version 2, for (${request.method}) [${request.uri}] with status:" +
-        s" $statusCode and message: $message")
+        s" $statusCode, correlationId: $correlationId and message: $message")
 
-    statusCode match {
+    val result: Result = statusCode match {
 
       case BAD_REQUEST =>
         auditConnector.sendEvent(dataEvent("ServerValidationError", "Request bad format exception", request))
-        Future.successful(BadRequest(BadRequestError.asJson))
+        BadRequest(BadRequestError.asJson)
 
       case NOT_FOUND =>
         auditConnector.sendEvent(dataEvent("ResourceNotFound", "Resource Endpoint Not Found", request))
-        Future.successful(NotFound(NotFoundError.asJson))
+        NotFound(NotFoundError.asJson)
 
       case _ =>
         val errorCode = statusCode match {
@@ -72,14 +79,19 @@ class ErrorHandler @Inject() (config: Configuration, auditConnector: AuditConnec
           )
         )
 
-        Future.successful(Status(statusCode)(errorCode.asJson))
+        Status(statusCode)(errorCode.asJson)
     }
+    Future.successful(result.withStandardApiHeaders(correlationId))
   }
 
   override def onServerError(request: RequestHeader, ex: Throwable): Future[Result] = {
     implicit val headerCarrier: HeaderCarrier = HeaderCarrierConverter.fromRequestAndSession(request, request.session)
+    val correlationId: String                 = correlationIdFrom(request)
 
-    logger.warn(s"[ErrorHandler][onServerError] Internal server error in version 2, for (${request.method}) [${request.uri}] -> ", ex)
+    logger.warn(
+      s"[ErrorHandler][onServerError] Internal server error in version 2, for (${request.method}) [${request.uri}] with correlationId: $correlationId -> ",
+      ex
+    )
 
     val NGINX_TIMEOUT                = 499
     val timeoutStatusCodes: Set[Int] = Set(NGINX_TIMEOUT, GATEWAY_TIMEOUT)
@@ -107,7 +119,7 @@ class ErrorHandler @Inject() (config: Configuration, auditConnector: AuditConnec
       )
     )
 
-    Future.successful(Status(errorCode.httpStatus)(errorCode.asJson))
+    Future.successful(Status(errorCode.httpStatus)(errorCode.asJson).withStandardApiHeaders(correlationId))
   }
 
 }

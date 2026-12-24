@@ -16,16 +16,17 @@
 
 package api.controllers
 
+import api.controllers.RequestContext.CorrelationIdKey
 import api.models.auth.UserDetails
 import api.models.errors.{BadRequestError, ClientOrAgentNotAuthorisedError, InternalError, InvalidBearerTokenError, NinoFormatError}
 import api.services.{EnrolmentsAuthService, MockEnrolmentsAuthService, MockMtdIdLookupService, MtdIdLookupService}
 import config.MockAppConfig
 import play.api.Configuration
 import play.api.libs.json.JsObject
-import play.api.mvc.{Action, AnyContent, Result}
+import play.api.mvc.{Action, AnyContent, Request, Result}
 import uk.gov.hmrc.auth.core.Enrolment
 import uk.gov.hmrc.auth.core.authorise.Predicate
-import uk.gov.hmrc.http.HeaderCarrier
+import utils.{IdGenerator, MockIdGenerator}
 
 import scala.concurrent.ExecutionContext.Implicits.global
 import scala.concurrent.Future
@@ -46,6 +47,20 @@ class AuthorisedControllerSpec extends ControllerBaseSpec with MockAppConfig {
         MockedEnrolmentsAuthService.authoriseUser()
 
         val result: Future[Result] = controller.action(nino)(fakeGetRequest)
+        status(result) shouldBe OK
+      }
+
+      "reuse the correlation ID from the request attribute when present" in new Test {
+        val attributeCorrelationId: String            = "request-attribute-correlation-id"
+        val requestWithAttribute: Request[AnyContent] = fakeGetRequest.addAttr(CorrelationIdKey, attributeCorrelationId)
+
+        MockedMtdIdLookupService
+          .lookup(nino)
+          .returns(Future.successful(Right(mtdId)))
+
+        MockedEnrolmentsAuthService.authoriseUser()
+
+        val result: Future[Result] = controller.action(nino, attributeCorrelationId)(requestWithAttribute)
         status(result) shouldBe OK
       }
     }
@@ -161,30 +176,36 @@ class AuthorisedControllerSpec extends ControllerBaseSpec with MockAppConfig {
     }
   }
 
-  trait Test extends MockEnrolmentsAuthService with MockMtdIdLookupService {
-    val hc: HeaderCarrier = HeaderCarrier()
+  trait Test extends MockEnrolmentsAuthService with MockMtdIdLookupService with MockIdGenerator {
+    val correlationId: String = "test-correlation-id"
+
+    MockIdGenerator.generateCorrelationId.returns(correlationId).anyNumberOfTimes()
 
     class TestController extends AuthorisedController(cc) {
-      val endpointName = "test-endpoint"
+      val endpointName: String = "test-endpoint"
 
       override val authService: EnrolmentsAuthService = mockEnrolmentsAuthService
       override val lookupService: MtdIdLookupService  = mockMtdIdLookupService
+      override val idGenerator: IdGenerator           = mockIdGenerator
 
-      def action(nino: String): Action[AnyContent] = authorisedAction(nino).async {
-        Future.successful(Ok(JsObject.empty))
-      }
+      def action(nino: String, expectedCorrelationId: String = correlationId): Action[AnyContent] =
+        authorisedAction(nino).async { request =>
+          request.attrs.get(CorrelationIdKey).shouldBe(Some(expectedCorrelationId))
+
+          Future.successful(Ok(JsObject.empty))
+        }
 
       protected def supportingAgentsAccessControlEnabled: Boolean = true
     }
 
     lazy val controller = new TestController()
 
-    protected def supportingAgentsfeatureEnabled: Boolean = true
+    protected def supportingAgentsFeatureEnabled: Boolean = true
 
     protected def endpointAllowsSupportingAgents: Boolean = true
 
     MockedAppConfig.featureSwitches.anyNumberOfTimes() returns Configuration(
-      "supporting-agents-access-control.enabled" -> supportingAgentsfeatureEnabled
+      "supporting-agents-access-control.enabled" -> supportingAgentsFeatureEnabled
     )
 
     MockedAppConfig
